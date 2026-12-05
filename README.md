@@ -48,3 +48,15 @@ This makes the confirmation and password-reset emails send people back to the ap
 
 ## Custom domain (optional)
 GitHub: **Settings → Pages → Custom domain**. Then add the DNS records GitHub shows at your domain provider, and update the two URLs in step 4.
+
+## Payments (Stripe)
+
+7-day free trial per pair, then £4.99/month per pair. One payment covers both partners.
+
+1. Stripe: create a product "Pairpace Pro", £4.99 GBP monthly. Create a Payment Link for it with "After payment" set to redirect to `https://pairpace.uk/app/#paid`.
+2. Stripe: Settings → Billing → Customer portal → activate, allow cancelling. Copy the login link.
+3. Supabase SQL Editor: run `supabase/payments.sql`.
+4. Supabase Edge Functions: create `stripe-webhook` with `supabase/functions/stripe-webhook/index.ts`. Turn OFF "Verify JWT".
+5. Stripe Webhooks: add endpoint `https://<project>.supabase.co/functions/v1/stripe-webhook` for `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`.
+6. Supabase Edge Function secrets: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`.
+7. Put the Payment Link and portal link in `app/config.js` (`paymentLink`, `portalLink`). Empty `paymentLink` = paywall off.

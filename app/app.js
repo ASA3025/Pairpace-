@@ -35,6 +35,7 @@
     if (/Email not confirmed/i.test(m)) return "Please confirm your email first. Check your inbox.";
     if (/rate limit/i.test(m)) return "Too many emails sent for now. Please try again in a while.";
     if (/Failed to fetch|NetworkError/i.test(m)) return "No connection. Check your internet and try again.";
+    if (/row-level security/i.test(m) && S.pair && !isActive()) return "Your free trial has ended. Go Pro to keep logging.";
     return m;
   }
 
@@ -84,6 +85,25 @@
   const partnerName = () => (S.partnerId && S.names[S.partnerId]) || "Partner";
   const isCreator = () => S.pair && S.user && S.pair.created_by === S.user.id;
 
+  /* ---------- plan: 7-day trial per pair, then Pro (one payment covers both) ---------- */
+  const PRICE = "£4.99";
+  const payOn = () => !!cfg.paymentLink;
+  const isPaid = () => !!(S.pair && S.pair.paid_until && new Date(S.pair.paid_until).getTime() + 2 * 86400000 > Date.now());
+  const trialMs = () => (S.pair && S.pair.trial_ends_at ? new Date(S.pair.trial_ends_at).getTime() - Date.now() : Infinity);
+  const isActive = () => !payOn() || !S.pair || !("trial_ends_at" in S.pair) || isPaid() || trialMs() > 0;
+  const trialDaysLeft = () => Math.max(0, Math.ceil(trialMs() / 86400000));
+  function checkoutUrl() {
+    const u = new URL(cfg.paymentLink);
+    u.searchParams.set("client_reference_id", S.pair.id);
+    if (S.user && S.user.email) u.searchParams.set("prefilled_email", S.user.email);
+    return u.toString();
+  }
+  function trialBanner() {
+    if (!payOn() || isPaid() || !("trial_ends_at" in S.pair) || !isActive()) return "";
+    const d = trialDaysLeft();
+    return '<a class="trial" href="' + esc(checkoutUrl()) + '"><span><b>Free trial:</b> ' + (d <= 1 ? "last day" : d + " days left") + '</span><span class="go">Go Pro →</span></a>';
+  }
+
   /* ---------- data ---------- */
   async function loadAll() {
     const { data: { user } } = await sb.auth.getUser();
@@ -94,7 +114,7 @@
     let { data: prof } = await sb.from("profiles").select("*").eq("id", S.user.id).maybeSingle();
     if (!prof) {
       const name = (S.user.user_metadata && S.user.user_metadata.display_name) || "";
-      const r = await sb.from("profiles").upsert({ id: S.user.id, display_name: name.slice(0, 40) }).select().maybeSingle();
+      const r = await sb.from("profiles").upsert({ id: S.user.id, display_name: name.slice(0, 40) }, { ignoreDuplicates: true }).select().maybeSingle();
       prof = r.data || { id: S.user.id, display_name: name };
     }
     S.profile = prof;
@@ -165,8 +185,9 @@
     if (S.recovery) { tabs.hidden = true; return renderNewPassword(); }
     if (!S.user) { tabs.hidden = true; return renderAuth(); }
     if (!S.pair) { tabs.hidden = true; return renderOnboard(); }
-    tabs.hidden = false;
     const r = route();
+    if (!isActive() && r !== "settings") { tabs.hidden = true; return renderPaywall(); }
+    tabs.hidden = false;
     for (const a of tabs.querySelectorAll("a")) {
       if (a.dataset.tab === r) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     }
@@ -341,7 +362,8 @@
           ? list.map((s) => '<span style="font:700 17px \'Space Grotesk\',sans-serif">' + esc(s.title || KINDS[s.kind]) + '</span><span class="small">' + esc(KINDS[s.kind]) + (s.minutes ? " · " + s.minutes + " min" : "") + "</span>").join("") +
             '<span class="chip" style="color:' + color + ";border:1px solid " + color + '">Done</span>'
           : '<span class="muted">' + (uid ? "Nothing logged yet" : "Not joined yet") + "</span>" +
-            (mine ? '<a class="btn sm" href="#log" style="margin-top:4px">Log today</a>' : ""));
+            (mine ? '<a class="btn sm" href="#log" style="margin-top:4px">Log today</a>' : "")) +
+        "</div>";
     };
 
     // week view, Monday to Sunday
@@ -379,7 +401,7 @@
         (s.notes ? '<span class="small" style="color:#C4C8D0">' + esc(s.notes) + "</span>" : "") + "</div>" + action + "</div>";
     }).join("") : '<p class="muted">No sessions yet. Log your first one and your partner will see it here.</p>';
 
-    view.innerHTML =
+    view.innerHTML = trialBanner() +
       '<div class="between"><span class="muted">' + esc(new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })) + "</span>" + logoSvg(34) + "</div>" +
       '<div><h1>' + esc(head) + '</h1><p class="muted" style="margin-top:4px">' + sub + "</p></div>" +
       (pid ? "" : codeCard()) +
@@ -527,9 +549,49 @@
   }
 
   /* ---------- settings ---------- */
+  function renderPaywall() {
+    const ended = !isPaid() && S.pair.paid_until;
+    view.innerHTML =
+      '<div class="logo">' + logoSvg(34) + "Pairpace</div>" +
+      '<div class="card pay"><span class="label">' + (ended ? "Your Pro plan has ended" : "Your free week is up") + '</span>' +
+      "<h1>Keep training as two.</h1>" +
+      '<p class="muted">One plan covers you <b>and</b> your partner. Either of you can pay.</p>' +
+      '<div class="price"><b>' + PRICE + '</b><span>/month per pair</span></div>' +
+      '<ul class="ticks"><li>Log every session, both of you</li><li>Live partner feed and high-fives</li><li>Station splits and race pacer</li><li>Cancel any time</li></ul>' +
+      '<a class="btn" href="' + esc(checkoutUrl()) + '">Go Pro · ' + PRICE + '/month</a>' +
+      '<button class="btn ghost" type="button" id="chk">I\'ve paid, refresh</button>' +
+      '<p class="small">Your training history is safe and comes straight back when you go Pro. Secure payment by Stripe.</p></div>' +
+      '<a class="btn ghost sm" style="align-self:center" href="#settings">Account settings</a>';
+    view.querySelector("#chk").addEventListener("click", () => waitForPayment(true));
+  }
+
+  async function waitForPayment(manual) {
+    toast(manual ? "Checking your payment…" : "Payment received. Unlocking Pro…");
+    for (let i = 0; i < 15; i++) {
+      try { await loadAll(); } catch (e) { /* retry */ }
+      if (isPaid()) { toast("You're on Pro. Train hard!"); history.replaceState(null, "", location.pathname + "#today"); render(); return; }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    toast("Still waiting for the payment to come through. Try again in a minute.");
+    render();
+  }
+
+  function planCard() {
+    if (!payOn() || !("trial_ends_at" in S.pair)) return "";
+    let body;
+    if (isPaid()) {
+      body = '<p><b>Pairpace Pro</b> · ' + PRICE + '/month, covers both of you.</p><p class="small">Paid through ' + new Date(S.pair.paid_until).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) + ".</p>" +
+        (cfg.portalLink ? '<a class="btn sm dark" style="align-self:flex-start" href="' + esc(cfg.portalLink) + '" target="_blank" rel="noopener">Manage or cancel</a>' : "");
+    } else {
+      body = '<p>' + (isActive() ? "<b>Free trial</b> · " + trialDaysLeft() + " day" + (trialDaysLeft() === 1 ? "" : "s") + " left" : "<b>Trial ended</b>") + '</p><p class="small">Pro is ' + PRICE + '/month per pair. One payment covers you and your partner.</p>' +
+        '<a class="btn sm" style="align-self:flex-start" href="' + esc(checkoutUrl()) + '">Go Pro</a>';
+    }
+    return '<div class="card"><span class="label">Plan</span>' + body + "</div>";
+  }
+
   function renderSettings() {
     view.innerHTML =
-      "<h1>You and your pair</h1>" +
+      "<h1>You and your pair</h1>" + planCard() +
       '<form id="nf" class="card"><div class="field"><label for="dn">Your name</label><input id="dn" maxlength="40" value="' + esc(myName() === "You" ? "" : myName()) + '"></div><button class="btn sm dark" type="submit" style="align-self:flex-start">Save name</button></form>' +
       '<form id="rf2" class="card"><span class="label">Race</span>' +
       '<div class="field"><label for="srn">Race</label><input id="srn" maxlength="80" value="' + esc(S.pair.race_name) + '"></div>' +
@@ -575,6 +637,7 @@
   }
 
   /* ---------- start ---------- */
+  const returnedFromCheckout = location.hash === "#paid";
   sb.auth.onAuthStateChange((event) => {
     if (event === "PASSWORD_RECOVERY") { S.recovery = true; S.loaded = true; render(); return; }
     if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") {
@@ -589,5 +652,6 @@
   (async () => {
     try { await loadAll(); } catch (e) { S.loaded = true; toast(friendly(e)); }
     render();
+    if (returnedFromCheckout && S.pair) waitForPayment(false);
   })();
 })();

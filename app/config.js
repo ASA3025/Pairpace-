@@ -5,5 +5,11 @@
 
 window.PAIRPACE_CONFIG = {
   supabaseUrl: "https://qbehnrbwxqrnalloqbyk.supabase.co",
-  supabaseAnonKey: "sb_publishable_1CSyWhQRJqIGYFlYCiOUqA_H430J5A4"
+  supabaseAnonKey: "sb_publishable_1CSyWhQRJqIGYFlYCiOUqA_H430J5A4",
+
+  // Stripe (safe to publish). Leave paymentLink empty to keep the app free.
+  // paymentLink: your Stripe Payment Link for £4.99/month, e.g. "https://buy.stripe.com/..."
+  // portalLink:  your Stripe customer portal login link, e.g. "https://billing.stripe.com/p/login/..."
+  paymentLink: "",
+  portalLink: ""
 };

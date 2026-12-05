@@ -53,6 +53,7 @@ a:focus-visible{outline:3px solid var(--b);outline-offset:2px}
 <tr><td>Display name</td><td>So your partner knows who you are.</td></tr>
 <tr><td>Your pair and race details (race name, date, category, target time, pair code)</td><td>To link you with your partner and plan your race.</td></tr>
 <tr><td>Training sessions (date, type, title, minutes, distance, notes), high-fives and station splits</td><td>This is the app: logging training and sharing it with your partner.</td></tr>
+<tr><td>Plan details (trial dates, how long you've paid for, Stripe customer and subscription IDs)</td><td>To know whether your pair has Pro, and to manage your subscription.</td></tr>
 <tr><td>Basic technical data (IP address, browser type) in server logs</td><td>Kept by our hosting providers to run and protect the service.</td></tr>
 </table>
 <p>Please don't put medical details in session notes. Pairpace is a training log, not a medical record.</p>
@@ -64,6 +65,7 @@ a:focus-visible{outline:3px solid var(--b);outline-offset:2px}
   <ul>
   <li>Supabase: database and sign-in</li>
   <li>Resend: sends account emails such as confirmations and password resets</li>
+  <li>Stripe: takes payments. Stripe collects your card details directly; we never see or store your full card number. We keep your Stripe customer and subscription IDs and how long your plan is paid for.</li>
   <li>GitHub Pages: hosts the website</li>
   <li>Google Fonts and jsDelivr: deliver fonts and code to your browser, which means they see your IP address</li>
   </ul>
@@ -73,7 +75,7 @@ a:focus-visible{outline:3px solid var(--b);outline-offset:2px}
 <p>We never sell your data or share it with advertisers.</p>
 
 <h2>Our legal basis</h2>
-<p>We use your data because it's needed to provide the service you signed up for (contract). We keep server logs and protect against abuse because we have a legitimate interest in keeping Pairpace secure.</p>
+<p>We use your data because it's needed to provide the service you signed up for (contract). We keep server logs and protect against abuse because we have a legitimate interest in keeping Pairpace secure. We keep payment records for as long as UK tax law requires, usually 6 years.</p>
 
 <h2>Cookies and storage</h2>
 <p>We don't use advertising or analytics cookies. The app stores a sign-in token in your browser so you stay logged in. This is strictly necessary for the app to work, so we don't ask for consent for it.</p>
