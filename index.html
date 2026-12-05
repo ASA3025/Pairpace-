@@ -10,7 +10,7 @@
 <style>
 /* VOICE: energetic, clear, race-night. IDEA: a race splits board for two athletes.
    PICTURE: the app's split screen on a phone. COLOUR: night ground, volt = you, sky = partner.
-   TYPE: Space Grotesk titles, Inter body. LAYOUT: hero, live calculator, features, steps, waitlist. */
+   TYPE: Space Grotesk titles, Inter body. LAYOUT: hero, live calculator, features, steps, final call to action. */
 :root{color-scheme:dark;--bg:#0F1013;--s1:#1A1C21;--s2:#23262D;--ln:#2E323A;--ink:#F4F5F7;--mut:#A3A8B3;--dim:#8C919C;--y:#E4FF3C;--b:#5AB8FF}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
@@ -149,26 +149,19 @@ td .w{display:block;font-size:12px;color:var(--dim)}
 .join p{color:#C4C8D0;margin:12px auto 24px;max-width:460px}
 footer{padding:28px max(5vw,16px) 40px;color:var(--dim);font-size:13px;text-align:center}
 </style>
-<section class="band join" id="join"><div class="wrap">
+<section class="band join" id="start"><div class="wrap">
   <div class="panel">
     <svg width="56" height="36" viewBox="0 0 56 36" aria-hidden="true"><circle cx="18" cy="18" r="17" fill="#E4FF3C"/><circle cx="38" cy="18" r="17" fill="#5AB8FF" fill-opacity=".85"/></svg>
-    <h2 style="margin-top:18px">Be first on the start line</h2>
-    <p>Join the waitlist for early access and a launch discount for you and your partner.</p>
-    <a class="btn waitlist" id="wl" href="#join">Join the waitlist</a>
-    <p class="small" id="wlNote" style="margin:14px auto 0">Opens a short sign-up form. We only email you about the launch.</p>
+    <h2 style="margin-top:18px">Ready when you are</h2>
+    <p>Create your account, start a pair and send your partner the code. Free while in early access.</p>
+    <a class="btn" href="app/">Start training together</a>
+    <p class="small" style="margin:14px auto 0">Works on any phone. Add it to your home screen to use it like an app.</p>
   </div>
 </div></section>
 <footer>© 2026 Pairpace. Independent app, not affiliated with or endorsed by any race organiser.</footer>
 
 <script>
 {
-  /* Paste your sign-up form link here (for example a free Tally or Google Form). */
-  const WAITLIST_URL = "";
-
-  if (WAITLIST_URL) {
-    for (const a of document.querySelectorAll(".waitlist,#wl")) { a.href = WAITLIST_URL; a.target = "_blank"; a.rel = "noopener"; }
-  }
-
   const fmt = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
     return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
   const n = (v) => v.toLocaleString("en-GB");

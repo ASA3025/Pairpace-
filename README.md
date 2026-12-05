@@ -45,7 +45,6 @@ This makes the confirmation and password-reset emails send people back to the ap
 - **Emails:** Supabase's built-in email only sends a few emails an hour. Connect a free email service (for example Resend) under **Authentication → Emails → SMTP settings**.
 - **Privacy policy and terms:** you're storing names, emails and training data, so UK GDPR applies.
 - **ICO registration:** most UK businesses handling personal data pay a small yearly data protection fee. Check on the ICO website.
-- **Waitlist link:** on the landing page, set `WAITLIST_URL` near the top of the script at the bottom of `index.html` if you want a sign-up form.
 
 ## Custom domain (optional)
 GitHub: **Settings → Pages → Custom domain**. Then add the DNS records GitHub shows at your domain provider, and update the two URLs in step 4.
