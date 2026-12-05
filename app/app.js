@@ -196,7 +196,7 @@
       (reset
         ? '<button class="btn ghost" type="button" data-mode="signin">Back to sign in</button>'
         : up ? "" : '<button class="btn ghost sm" style="align-self:center" type="button" data-mode="reset">Forgot password?</button>') +
-      '<p class="small" style="text-align:center">Independent app, not affiliated with any race organiser.</p>';
+      '<p class="small" style="text-align:center">' + (up ? 'By creating an account you agree to the <a href="../terms.html">Terms</a> and <a href="../privacy.html">Privacy policy</a>. ' : "") + 'Independent app, not affiliated with any race organiser.</p>';
 
     for (const b of view.querySelectorAll("[data-mode]")) b.addEventListener("click", () => { authMode = b.dataset.mode; renderAuth(); });
 
@@ -544,7 +544,7 @@
       '<div class="card"><span class="label">Install</span><p class="muted">On iPhone, tap Share then “Add to Home Screen”. On Android, open the browser menu and tap “Install app”.</p></div>' +
       '<button class="btn ghost" type="button" id="so">Sign out</button>' +
       '<button class="btn danger" type="button" id="lv">Leave this pair</button>' +
-      '<p class="small" style="text-align:center">Pairpace is an independent app, not affiliated with any race organiser. Training info is general guidance, not medical advice.</p>';
+      '<p class="small" style="text-align:center">Pairpace is an independent app, not affiliated with any race organiser. Training info is general guidance, not medical advice.<br><a href="../privacy.html">Privacy</a> · <a href="../terms.html">Terms</a> · <a href="mailto:hello@pairpace.uk?subject=Delete%20my%20account">Delete my account</a></p>';
 
     bindCopy();
     view.querySelector("#nf").addEventListener("submit", async (e) => {
