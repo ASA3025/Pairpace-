@@ -244,17 +244,48 @@
           if (pw.length < 8) return fail("Your password needs at least 8 characters.");
           const { data, error } = await sb.auth.signUp({ email, password: pw, options: { data: { display_name: name }, emailRedirectTo: back } });
           if (error) throw error;
-          if (!data.session) {
-            view.innerHTML = '<div class="logo">' + logoSvg(34) + 'Pairpace</div><div class="card"><h2>Check your email</h2><p class="muted">We sent a confirmation link to <b>' + esc(email) + '</b>. Tap it, then come back and sign in.</p></div><button class="btn ghost" type="button" id="bk">Back to sign in</button>';
-            view.querySelector("#bk").addEventListener("click", () => { authMode = "signin"; renderAuth(); });
+          if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+            return fail("This email already has an account. Sign in, or tap “Forgot password?” if you can't remember it.");
           }
+          if (!data.session) showCheckEmail(email, back);
         } else {
           if (!pw) return fail("Please enter your password.");
           const { error } = await sb.auth.signInWithPassword({ email, password: pw });
           if (error) throw error;
         }
-      } catch (err) { fail(friendly(err)); }
+      } catch (err) {
+        fail(friendly(err));
+        if (!up && !reset && /Email not confirmed/i.test(err && err.message || "")) {
+          const rb = document.createElement("button");
+          rb.type = "button"; rb.className = "btn ghost sm"; rb.style.alignSelf = "flex-start"; rb.textContent = "Resend confirmation email";
+          rb.addEventListener("click", () => resendConfirm(email, back, rb));
+          errEl.after(rb);
+        }
+      }
     });
+  }
+
+  async function resendConfirm(email, back, btn) {
+    btn.disabled = true;
+    const { error } = await sb.auth.resend({ type: "signup", email, options: { emailRedirectTo: back } });
+    if (error) { toast(friendly(error)); btn.disabled = false; return; }
+    toast("Sent. Check your inbox and spam folder.");
+    let n = 60;
+    const label = btn.textContent;
+    const tick = setInterval(() => {
+      n--; btn.textContent = "Resend again in " + n + "s";
+      if (n <= 0) { clearInterval(tick); btn.textContent = label; btn.disabled = false; }
+    }, 1000);
+  }
+
+  function showCheckEmail(email, back) {
+    view.innerHTML = '<div class="logo">' + logoSvg(34) + 'Pairpace</div>' +
+      '<div class="card"><h2>Check your email</h2><p class="muted">We sent a confirmation link to <b>' + esc(email) + '</b>. Tap it to finish creating your account.</p>' +
+      '<p class="small">Can\'t see it? Check your spam or promotions folder. It comes from noreply@pairpace.uk.</p>' +
+      '<button class="btn dark sm" type="button" id="rs" style="align-self:flex-start">Resend email</button></div>' +
+      '<button class="btn ghost" type="button" id="bk">Back to sign in</button>';
+    view.querySelector("#rs").addEventListener("click", (e) => resendConfirm(email, back, e.currentTarget));
+    view.querySelector("#bk").addEventListener("click", () => { authMode = "signin"; renderAuth(); });
   }
 
   function renderNewPassword() {
