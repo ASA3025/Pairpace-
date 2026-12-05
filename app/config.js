@@ -5,5 +5,5 @@
 
 window.PAIRPACE_CONFIG = {
   supabaseUrl: "",
-  supabaseAnonKey: ""
+  supabaseAnonKey: "sb_publishable_1CSyWhQRJqIGYFlYCiOUqA_H430J5A4"
 };
