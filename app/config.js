@@ -10,6 +10,6 @@ window.PAIRPACE_CONFIG = {
   // Stripe (safe to publish). Leave paymentLink empty to keep the app free.
   // paymentLink: your Stripe Payment Link for £4.99/month, e.g. "https://buy.stripe.com/..."
   // portalLink:  your Stripe customer portal login link, e.g. "https://billing.stripe.com/p/login/..."
-  paymentLink: "https://buy.stripe.com/test_9B6fZiff04Bl7vbfODcs800",
+  paymentLink: "https://buy.stripe.com/test_fZu6oIc2O0l54iZ31Rcs801",
   portalLink: "https://billing.stripe.com/p/login/test_9B6fZiff04Bl7vbfODcs800"
 };
