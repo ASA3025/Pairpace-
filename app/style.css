@@ -134,3 +134,8 @@ td .w { display: block; font-size: 12px; color: var(--dim); }
 .ticks li { padding-left: 26px; position: relative; }
 .ticks li::before { content: "✓"; position: absolute; left: 0; color: var(--y); font-weight: 700; }
 [hidden] { display: none !important; }
+
+/* iOS Safari: date inputs ignore width and overflow their card */
+input[type="date"] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; max-width: 100%; text-align: left; }
+input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+.field, .grid2 > * { min-width: 0; }
