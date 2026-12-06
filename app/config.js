@@ -11,5 +11,14 @@ window.PAIRPACE_CONFIG = {
   // paymentLink: your Stripe Payment Link for £4.99/month, e.g. "https://buy.stripe.com/..."
   // portalLink:  your Stripe customer portal login link, e.g. "https://billing.stripe.com/p/login/..."
   paymentLink: "https://buy.stripe.com/test_fZu6oIc2O0l54iZ31Rcs801",
-  portalLink: "https://billing.stripe.com/p/login/test_9B6fZiff04Bl7vbfODcs800"
+  portalLink: "https://billing.stripe.com/p/login/test_9B6fZiff04Bl7vbfODcs800",
+
+  // Optional £39/year Payment Link. Leave empty to only offer monthly.
+  paymentLinkAnnual: "",
+
+  // Optional error alerts: the "Loader Script" URL from Sentry, e.g. "https://js.sentry-cdn.com/abc123.min.js"
+  sentryLoader: "",
+
+  // Optional cookie-free stats: your Umami website ID, e.g. "a1b2c3d4-..."
+  umamiWebsiteId: ""
 };

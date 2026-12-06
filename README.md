@@ -68,3 +68,12 @@ Every sign-in asks for a 6-digit code emailed to the user. Enforced in the datab
 1. Supabase Edge Functions: create `login-code` with `supabase/functions/login-code/index.ts`. Turn OFF "Verify JWT".
 2. Edge Function secrets: add `RESEND_API_KEY` (your `re_...` key).
 3. SQL Editor: run `supabase/two-step-signin.sql` (only after steps 1–2, or everyone gets locked out).
+
+## Plans, streaks, notifications, referrals, account deletion
+
+1. Edge Functions (Verify JWT OFF for all): update `stripe-webhook`, add `account`, add `notify`.
+2. Secrets: `NOTIFY_SECRET` (long random text), `RESEND_API_KEY`.
+3. SQL Editor: run `supabase/features.sql`.
+4. Database → Webhooks: two webhooks (sessions INSERT, cheers INSERT) → POST `https://<project>.supabase.co/functions/v1/notify` with header `x-notify-secret: <NOTIFY_SECRET>`.
+5. Integrations → Cron: every Monday `0 8 * * 1`, POST to the `notify` function with body `{"task":"weekly"}` and header `x-notify-secret`.
+6. Optional `app/config.js`: `paymentLinkAnnual` (£39/year Payment Link, same redirect), `sentryLoader`, `umamiWebsiteId`.

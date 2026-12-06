@@ -121,7 +121,7 @@ td .w{display:block;font-size:12px;color:var(--dim)}
 <section class="band feat"><div class="wrap">
   <h2>Built for two people, not one</h2>
   <div class="grid3">
-    <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E4FF3C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg></div><h3>One shared training log</h3><p>Log your sessions and see your partner's. A week view shows who has trained, and a high-five when they finish.</p></div>
+    <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E4FF3C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg></div><h3>A shared plan and training log</h3><p>A week-by-week plan built around your race date. Tick off sessions, see your partner's, high-five them and keep your streak going.</p></div>
     <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#5AB8FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5c2.4 0 4 1.6 4.5 4.5"/></svg></div><h3>Rep-split planner</h3><p>Decide who takes which reps and metres at all eight stations, with the right weights for your category. Share it in one tap.</p></div>
     <div class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E4FF3C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2.5h6"/></svg></div><h3>Pair race pacer</h3><p>Turn your target time into a split for every run and station, so you both know the plan before the start line.</p></div>
   </div>
@@ -235,6 +235,15 @@ footer{padding:28px max(5vw,16px) 40px;color:var(--dim);font-size:13px;text-alig
     bar.append(i, u); r.append(t, bar); ph.appendChild(r);
   }
 }
+</script>
+<script src="app/config.js"></script>
+<script>
+  // Remember a referral (?ref=) for when they sign up, and load cookie-free stats if set up.
+  (function () {
+    try { var r = new URLSearchParams(location.search).get("ref"); if (r && /^[A-Za-z0-9]{4,12}$/.test(r)) localStorage.setItem("pp_ref", r.toUpperCase()); } catch (e) {}
+    var c = window.PAIRPACE_CONFIG || {};
+    if (c.umamiWebsiteId) { var u = document.createElement("script"); u.defer = true; u.src = "https://cloud.umami.is/script.js"; u.dataset.websiteId = c.umamiWebsiteId; document.head.appendChild(u); }
+  })();
 </script>
 </body>
 </html>

@@ -58,6 +58,23 @@
   ];
   const ST_SUM = STATIONS.reduce((a, s) => a + s.t, 0);
   const KINDS = { run: "Run", stations: "Station work", strength: "Strength", simulation: "Race simulation", other: "Other" };
+  const PLANS = window.PAIRPACE_PLANS || {};
+  const mondayOf = (d) => addDays(d, -((d.getDay() + 6) % 7));
+
+  /* ---------- invite + referral links ---------- */
+  // #join=PAIR-XXXXX (partner invite) and #ref=RXXXXXX or ?ref= (another pair recommending Pairpace)
+  (function captureLinks() {
+    try {
+      const h = location.hash, q = new URLSearchParams(location.search);
+      const j = h.match(/^#join=([A-Za-z0-9-]{4,16})$/);
+      const r = h.match(/^#ref=([A-Za-z0-9]{4,12})$/) || (q.get("ref") ? [0, q.get("ref")] : null);
+      if (j) localStorage.setItem("pp_join", j[1].toUpperCase());
+      if (r && /^[A-Za-z0-9]{4,12}$/.test(r[1])) localStorage.setItem("pp_ref", r[1].toUpperCase());
+      if (j || (r && h.startsWith("#ref="))) history.replaceState(null, "", location.pathname);
+    } catch (e) { /* storage blocked */ }
+  })();
+  const pending = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const clearPending = (k) => { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } };
 
   /* ---------- setup check ---------- */
   if (!cfg.supabaseUrl || !cfg.supabaseAnonKey || !window.supabase) {
@@ -84,6 +101,7 @@
   const myName = () => (S.profile && S.profile.display_name) || "You";
   const partnerName = () => (S.partnerId && S.names[S.partnerId]) || "Partner";
   const isCreator = () => S.pair && S.user && S.pair.created_by === S.user.id;
+  const featuresOn = () => !!(S.pair && "weekly_goal" in S.pair); // features.sql has been run
 
   /* ---------- plan: 7-day trial per pair, then Pro (one payment covers both) ---------- */
   const PRICE = "£4.99";
@@ -92,9 +110,9 @@
   const trialMs = () => (S.pair && S.pair.trial_ends_at ? new Date(S.pair.trial_ends_at).getTime() - Date.now() : Infinity);
   const isActive = () => !payOn() || !S.pair || !("trial_ends_at" in S.pair) || isPaid() || trialMs() > 0;
   const trialDaysLeft = () => Math.max(0, Math.ceil(trialMs() / 86400000));
-  function checkoutUrl() {
-    const u = new URL(cfg.paymentLink);
-    u.searchParams.set("client_reference_id", S.pair.id);
+  function checkoutUrl(annual) {
+    const u = new URL(annual && cfg.paymentLinkAnnual ? cfg.paymentLinkAnnual : cfg.paymentLink);
+    u.searchParams.set("client_reference_id", S.pair.id + "__" + S.user.id);
     if (S.user && S.user.email) u.searchParams.set("prefilled_email", S.user.email);
     return u.toString();
   }
@@ -174,14 +192,18 @@
     try {
       await loadAll();
       const r = route();
-      if (r === "today" || r === "splits" || r === "pacer") render();
+      if (r === "today" || r === "race" || r === "plan") render();
     } catch (e) { /* stay quiet on background refresh */ }
     refreshing = false;
   }
 
   /* ---------- routing ---------- */
-  const ROUTES = ["today", "log", "splits", "pacer", "settings"];
-  const route = () => { const h = location.hash.replace("#", ""); return ROUTES.includes(h) ? h : "today"; };
+  const ROUTES = ["today", "plan", "log", "race", "settings"];
+  const route = () => {
+    const h = location.hash.replace("#", "");
+    if (h === "splits" || h === "pacer") return "race";
+    return ROUTES.includes(h) ? h : "today";
+  };
   window.addEventListener("hashchange", () => render());
   document.addEventListener("visibilitychange", () => { if (!document.hidden && S.pair) softRefresh(); });
 
@@ -198,7 +220,7 @@
     for (const a of tabs.querySelectorAll("a")) {
       if (a.dataset.tab === r) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     }
-    ({ today: renderToday, log: renderLog, splits: renderSplits, pacer: renderPacer, settings: renderSettings })[r]();
+    ({ today: renderToday, plan: renderPlan, log: renderLog, race: renderRace, settings: renderSettings })[r]();
   }
 
   /* ---------- password strength ---------- */
@@ -314,13 +336,14 @@
   }
 
   /* ---------- sign in ---------- */
-  let authMode = location.hash === "#signup" ? "signup" : "signin";
+  let authMode = location.hash === "#signup" || pending("pp_join") ? "signup" : "signin";
   if (location.hash === "#signup" || location.hash === "#signin") history.replaceState(null, "", location.pathname);
   function renderAuth() {
     const up = authMode === "signup";
     const reset = authMode === "reset";
     view.innerHTML =
       '<div class="logo">' + logoSvg(34) + "Pairpace</div>" +
+      (pending("pp_join") && !reset ? '<div class="trial"><span><b>Your partner invited you.</b> Create an account (or sign in) to join their pair.</span></div>' : "") +
       "<h1>" + (reset ? "Reset your password" : up ? "Create your account" : "Welcome back") + "</h1>" +
       '<p class="muted">' + (reset ? "We'll email you a link to set a new password." : "Train as two. Race as one.") + "</p>" +
       (reset ? "" :
@@ -433,10 +456,15 @@
   /* ---------- start or join a pair ---------- */
   function renderOnboard() {
     const nextSat = (() => { const d = addDays(new Date(), 70); while (d.getDay() !== 6) d.setDate(d.getDate() + 1); return iso(d); })();
+    const invited = pending("pp_join");
+    const joinCard = '<div class="card' + (invited ? " invited" : "") + '"><h2>' + (invited ? "You've been invited" : "Join your partner") + '</h2><p class="muted">' + (invited ? "Your partner sent you their code. Tap Join pair." : "Got a code from your partner? Enter it here.") + "</p>" +
+      '<form id="jf"><div class="field"><label for="jc">Partner code</label><input id="jc" placeholder="PAIR-XXXXX" autocapitalize="characters" autocomplete="off" maxlength="12" value="' + esc(invited || "") + '"></div>' +
+      '<p class="err" id="je" hidden></p><button class="btn blue" type="submit">Join pair</button></form></div>';
     view.innerHTML =
       '<div class="logo">' + logoSvg(34) + "Pairpace</div>" +
       "<h1>Hi " + esc(myName()) + ", let's set up your pair</h1>" +
-      '<div class="card"><h2>Start a pair</h2><p class="muted">Add your race, then share the code with your partner.</p>' +
+      (invited ? joinCard : "") +
+      '<div class="card"><h2>' + (invited ? "Or start your own pair" : "Start a pair") + '</h2><p class="muted">Add your race, then share the code with your partner.</p>' +
       '<form id="cf">' +
       '<div class="field"><label for="rn">Race</label><input id="rn" maxlength="80" placeholder="e.g. London, March"></div>' +
       '<div class="field"><label for="rd">Race date</label><input id="rd" type="date" value="' + nextSat + '"></div>' +
@@ -444,10 +472,16 @@
       Object.entries(CATS).map(([k, v]) => '<option value="' + k + '">' + v + "</option>").join("") + "</select></div>" +
       '<div class="field"><label for="th">Target finish time</label><div class="time"><input id="th" type="number" inputmode="numeric" min="0" max="3" value="1" aria-label="Hours"><span>h</span><input id="tm" type="number" inputmode="numeric" min="0" max="59" value="30" aria-label="Minutes"><span>min</span></div></div>' +
       '<p class="err" id="ce" hidden></p><button class="btn" type="submit">Start a pair</button></form></div>' +
-      '<div class="card"><h2>Join your partner</h2><p class="muted">Got a code from your partner? Enter it here.</p>' +
-      '<form id="jf"><div class="field"><label for="jc">Partner code</label><input id="jc" placeholder="PAIR-XXXXX" autocapitalize="characters" autocomplete="off" maxlength="12"></div>' +
-      '<p class="err" id="je" hidden></p><button class="btn blue" type="submit">Join pair</button></form></div>' +
-      '<button class="btn ghost sm" style="align-self:center" type="button" id="so">Sign out</button>';
+      (invited ? "" : joinCard) +
+      '<button class="btn ghost sm" style="align-self:center" type="button" id="so">Sign out</button>' +
+      '<button class="btn ghost sm" style="align-self:center;color:var(--dim)" type="button" id="odel">Delete my account</button>';
+    const od = view.querySelector("#odel");
+    od.addEventListener("click", async () => {
+      if (od.dataset.armed !== "1") { od.dataset.armed = "1"; od.textContent = "Tap again to delete your account for good"; return; }
+      od.disabled = true;
+      try { await callFn("account", { action: "delete" }); await sb.auth.signOut(); toast("Your account has been deleted."); }
+      catch (e) { od.disabled = false; if (e.status === 404) location.href = "mailto:hello@pairpace.uk?subject=Delete%20my%20account"; else toast(friendly(e)); }
+    });
 
     view.querySelector("#so").addEventListener("click", () => sb.auth.signOut());
 
@@ -466,8 +500,10 @@
         p_target_seconds: secs
       });
       if (error) { errEl.textContent = friendly(error); errEl.hidden = false; btn.disabled = false; return; }
+      const ref = pending("pp_ref");
+      if (ref) { try { await sb.rpc("set_referrer", { p_ref: ref }); } catch (e2) { /* optional */ } clearPending("pp_ref"); }
       await loadAll(); location.hash = "#today"; render();
-      toast("Pair created. Share your code with your partner.");
+      toast("Pair created. Send your partner the invite.");
     });
 
     view.querySelector("#jf").addEventListener("submit", async (e) => {
@@ -479,22 +515,126 @@
       btn.disabled = true; errEl.hidden = true;
       const { error } = await sb.rpc("join_pair", { p_code: code });
       if (error) { errEl.textContent = friendly(error); errEl.hidden = false; btn.disabled = false; return; }
+      clearPending("pp_join");
       await loadAll(); location.hash = "#today"; render();
       toast("You're paired up.");
     });
   }
 
+  /* ---------- training plan helpers ---------- */
+  function planInfo() {
+    if (!featuresOn() || !S.pair.plan || !PLANS[S.pair.plan] || !S.pair.plan_start) return null;
+    const plan = PLANS[S.pair.plan];
+    const start = parseDay(S.pair.plan_start);
+    const idx = Math.floor((mondayOf(new Date()) - mondayOf(start)) / (7 * 86400000)) + 1; // 1-based
+    return { plan, start, len: plan.weeks.length, idx, week: idx >= 1 && idx <= plan.weeks.length ? plan.weeks[idx - 1] : null };
+  }
+  const planKey = (planId, w, i) => planId + ":" + w + ":" + i;
+  const doneBy = (uid, key) => !!uid && S.sessions.some((x) => x.user_id === uid && x.plan_key === key);
+  // Pick a start Monday so the last plan week is race week; if there's no race date, start this week.
+  function suggestedStart(planId) {
+    const len = PLANS[planId].weeks.length;
+    const thisMon = mondayOf(new Date());
+    if (!S.pair.race_date) return iso(thisMon);
+    const st = addDays(mondayOf(parseDay(S.pair.race_date)), -7 * (len - 1));
+    return iso(st); // may be in the past (you join part-way) or in the future
+  }
+
+  async function logFromPlan(key, item, quick) {
+    if (!quick) { S.prefill = { kind: item.kind, title: item.title, mins: item.mins, plan_key: key }; location.hash = "#log"; return; }
+    const row = { pair_id: S.pair.id, user_id: S.user.id, day: todayIso(), kind: item.kind, title: item.title, minutes: item.mins, notes: "", plan_key: key };
+    const { data, error } = await sb.from("sessions").insert(row).select().single();
+    if (error) return toast(friendly(error));
+    S.sessions.unshift(data);
+    toast("Nice. Ticked off for today.");
+    render();
+  }
+
+  /* ---------- weekly goal + streak ---------- */
+  const weekCountFor = (uid, monIso, nextIso) => uid ? S.sessions.filter((x) => x.user_id === uid && x.day >= monIso && x.day < nextIso).length : 0;
+  function streakInfo() {
+    const goal = (S.pair && S.pair.weekly_goal) || 3;
+    const thisMon = mondayOf(new Date());
+    const ids = [S.user.id, S.partnerId].filter(Boolean);
+    const met = (mon) => { const a = iso(mon), b = iso(addDays(mon, 7)); return ids.length === 2 && ids.every((u) => weekCountFor(u, a, b) >= goal); };
+    let n = 0;
+    for (let w = 1; w <= 12; w++) { if (met(addDays(thisMon, -7 * w))) n++; else break; }
+    const thisWeek = met(thisMon);
+    return { goal, streak: n + (thisWeek ? 1 : 0), thisWeek, capped: n >= 12 };
+  }
+
+  /* ---------- shareable race card (story-sized image) ---------- */
+  async function makeRaceCard() {
+    const W = 1080, H = 1920, c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const g = c.getContext("2d");
+    try { await Promise.all([document.fonts.load('700 200px "Space Grotesk"'), document.fonts.load('600 48px "Inter"')]); } catch (e) { /* fallback fonts */ }
+    g.fillStyle = "#0F1013"; g.fillRect(0, 0, W, H);
+    const glow = (x, y, r, col) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(1, "rgba(15,16,19,0)"); g.fillStyle = gr; g.fillRect(0, 0, W, H); };
+    glow(150, 250, 700, "rgba(228,255,60,.20)"); glow(950, 1500, 800, "rgba(90,184,255,.20)");
+    // logo
+    g.fillStyle = "#E4FF3C"; g.beginPath(); g.arc(130, 170, 34, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "rgba(90,184,255,.9)"; g.beginPath(); g.arc(178, 170, 34, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#F4F5F7"; g.font = '700 52px "Space Grotesk", sans-serif'; g.textBaseline = "middle"; g.fillText("Pairpace", 236, 172);
+
+    const t = todayIso();
+    const days = S.pair.race_date ? Math.round((parseDay(S.pair.race_date) - parseDay(t)) / 86400000) : null;
+    g.textBaseline = "alphabetic";
+    g.fillStyle = "#E4FF3C"; g.font = '600 44px "Inter", sans-serif';
+    g.fillText((CATS[S.pair.category] || "Doubles").toUpperCase(), 96, 560);
+    g.fillStyle = "#F4F5F7";
+    if (days !== null && days > 0) {
+      g.font = '700 360px "Space Grotesk", sans-serif'; g.fillText(String(days), 80, 900);
+      g.font = '700 110px "Space Grotesk", sans-serif'; g.fillText(days === 1 ? "day to go" : "days to go", 96, 1030);
+    } else {
+      g.font = '700 150px "Space Grotesk", sans-serif'; g.fillText(days === 0 ? "Race day." : "Training", 90, 860);
+      g.fillText(days === 0 ? "Let's go." : "as two.", 90, 1010);
+    }
+    g.fillStyle = "#A3A8B3"; g.font = '600 50px "Inter", sans-serif';
+    const line2 = [S.pair.race_name, S.pair.race_date ? fmtLong(S.pair.race_date) : ""].filter(Boolean).join(" · ");
+    if (line2) g.fillText(line2.slice(0, 40), 96, 1120);
+
+    // target + names box
+    g.fillStyle = "rgba(26,28,33,.92)"; g.strokeStyle = "#2E323A"; g.lineWidth = 3;
+    const bx = 96, by = 1220, bw = W - 192, bh = 300, r = 40;
+    g.beginPath(); g.moveTo(bx + r, by); g.arcTo(bx + bw, by, bx + bw, by + bh, r); g.arcTo(bx + bw, by + bh, bx, by + bh, r); g.arcTo(bx, by + bh, bx, by, r); g.arcTo(bx, by, bx + bw, by, r); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = "#8C919C"; g.font = '600 38px "Inter", sans-serif'; g.fillText("PAIR TARGET", bx + 56, by + 90);
+    g.fillStyle = "#E4FF3C"; g.font = '700 120px "Space Grotesk", sans-serif'; g.fillText(fmtTime(S.pair.target_seconds || 5280), bx + 50, by + 225);
+    const names = [myName(), S.partnerId ? partnerName() : ""].filter(Boolean).join(" + ");
+    g.fillStyle = "#F4F5F7"; g.font = '600 52px "Inter", sans-serif'; g.fillText(names.slice(0, 32), 96, 1640);
+    g.fillStyle = "#8C919C"; g.font = '600 40px "Inter", sans-serif'; g.fillText("Training together on pairpace.uk", 96, 1712);
+    return new Promise((res) => c.toBlob(res, "image/png"));
+  }
+  async function shareRaceCard(btn) {
+    btn.disabled = true;
+    try {
+      const blob = await makeRaceCard();
+      const file = new File([blob], "pairpace-race-card.png", { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: "Our race", text: "Training together on pairpace.uk" });
+      } else {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob); a.download = "pairpace-race-card.png"; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        toast("Image saved. Post it to your story.");
+      }
+    } catch (e) { if (e && e.name !== "AbortError") toast("Couldn't make the image on this device."); }
+    btn.disabled = false;
+  }
+
   /* ---------- today ---------- */
   function codeCard() {
-    return '<div class="card"><span class="label">Waiting for your partner</span><p class="muted">Send them this code. They create an account and tap “Join your partner”.</p>' +
-      '<div class="between"><span class="code">' + esc(S.pair.code) + '</span><button class="btn sm dark" type="button" data-copy>Copy</button></div></div>';
+    return '<div class="card"><span class="label">Waiting for your partner</span><p class="muted">Send them your invite link. They tap it, make an account, and you\'re paired.</p>' +
+      '<div class="between"><span class="code">' + esc(S.pair.code) + '</span><button class="btn sm" type="button" data-copy>Send invite</button></div></div>';
   }
   function bindCopy() {
     const b = view.querySelector("[data-copy]");
     if (!b) return;
     b.addEventListener("click", async () => {
-      const text = "Join me on Pairpace for our race. My partner code is " + S.pair.code + " " + location.origin + location.pathname;
-      try { await navigator.clipboard.writeText(text); toast("Invite copied. Paste it to your partner."); }
+      const url = location.origin + location.pathname + "#join=" + S.pair.code;
+      const text = "Be my partner for " + (S.pair.race_name ? S.pair.race_name : "our race") + " on Pairpace. Tap to join (code " + S.pair.code + "):";
+      if (navigator.share) { try { await navigator.share({ title: "Join me on Pairpace", text, url }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+      try { await navigator.clipboard.writeText(text + " " + url); toast("Invite link copied. Paste it to your partner."); }
       catch (e) { toast("Your code is " + S.pair.code); }
     });
   }
@@ -536,6 +676,37 @@
     }
     const weekCount = (uid) => uid ? S.sessions.filter((s) => s.user_id === uid && s.day >= iso(mon)).length : 0;
 
+    // streak + goal (needs features.sql)
+    let weekHead = '<span class="small"><span class="y">' + weekCount(me) + '</span> · <span class="b">' + weekCount(pid) + "</span> sessions</span>";
+    let streakLine = "";
+    if (featuresOn()) {
+      const st = streakInfo();
+      weekHead = '<span class="small">Goal ' + st.goal + ' each · <span class="y">' + weekCount(me) + "/" + st.goal + '</span> · <span class="b">' + weekCount(pid) + "/" + st.goal + "</span></span>";
+      if (pid) streakLine = st.streak
+        ? '<p class="streak">🔥 <b>' + st.streak + (st.capped ? "+" : "") + "-week streak</b>" + (st.thisWeek ? " · this week done" : " · hit your goal again this week to keep it") + "</p>"
+        : '<p class="streak muted">Both hit ' + st.goal + " sessions this week to start a streak.</p>";
+    }
+
+    // this week's plan
+    let planCardHtml = "";
+    if (featuresOn()) {
+      const pi = planInfo();
+      if (!pi) planCardHtml = '<a class="card link" href="#plan"><span class="label">Training plan</span><b>Pick a plan for you both</b><span class="muted">Four sessions a week, building to race day. Tick them off together.</span></a>';
+      else if (pi.idx < 1) planCardHtml = '<a class="card link" href="#plan"><span class="label">Training plan</span><b>' + esc(pi.plan.name) + " starts " + esc(fmtDay(iso(pi.start))) + '</b><span class="muted">See week 1 →</span></a>';
+      else if (!pi.week) planCardHtml = '<a class="card link" href="#plan"><span class="label">Training plan</span><b>Plan complete 🎉</b><span class="muted">Pick a new plan for your next race →</span></a>';
+      else {
+        const items = pi.week.sessions.map((it, i) => {
+          const key = planKey(pi.plan.id, pi.idx, i);
+          const y = doneBy(me, key), p = doneBy(pid, key);
+          return '<div class="pl"><div class="pl-t"><b>' + esc(it.title) + "</b>" + (it.together ? ' <span class="chip">Together</span>' : "") + '<span class="small">' + esc(KINDS[it.kind]) + " · " + it.mins + " min</span></div>" +
+            '<span class="dots"><i class="' + (y ? "on y" : "") + '" title="' + esc(myName()) + '"></i><i class="' + (p ? "on b" : "") + '" title="' + esc(partnerName()) + '"></i></span>' +
+            (y ? '<span class="chip y-chip">Done</span>' : '<button class="btn sm" type="button" data-tick="' + i + '">Done</button>') + "</div>";
+        }).join("");
+        planCardHtml = '<div class="card"><div class="between"><span class="label">Week ' + pi.idx + " of " + pi.len + " · " + esc(pi.week.phase) + '</span><a class="small" href="#plan">Full plan</a></div>' +
+          '<p class="muted" style="margin:0">' + esc(pi.week.focus) + "</p>" + items + "</div>";
+      }
+    }
+
     // feed
     const recent = S.sessions.slice(0, 12);
     const feed = recent.length ? recent.map((s) => {
@@ -558,17 +729,25 @@
 
     view.innerHTML = trialBanner() +
       '<div class="between"><span class="muted">' + esc(new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })) + "</span>" + logoSvg(34) + "</div>" +
-      '<div><h1>' + esc(head) + '</h1><p class="muted" style="margin-top:4px">' + sub + "</p></div>" +
+      '<div><h1>' + esc(head) + '</h1><p class="muted" style="margin-top:4px">' + sub + "</p>" +
+      '<button class="btn sm ghost" type="button" id="rcard" style="margin-top:10px">Share race card</button></div>' +
       (pid ? "" : codeCard()) +
       '<span class="label">Today</span>' +
       '<div class="grid2">' + personCard(me, myName(), "#E4FF3C", true) + personCard(pid, pid ? partnerName() : "Partner", "#5AB8FF", false) + "</div>" +
-      '<div class="card"><div class="between"><span class="label">This week</span><span class="small"><span class="y">' + weekCount(me) + "</span> · <span class=\"b\">" + weekCount(pid) + "</span> sessions</span></div>" +
-      '<div class="week">' + week + "</div></div>" +
+      '<div class="card"><div class="between"><span class="label">This week</span>' + weekHead + "</div>" +
+      '<div class="week">' + week + "</div>" + streakLine + "</div>" + planCardHtml +
       '<div class="between"><span class="label">Recent</span><button class="btn sm ghost" type="button" id="rf">Refresh</button></div>' +
       '<div class="card feed" style="padding:4px 16px">' + feed + "</div>" +
       '<a class="btn" href="#log">Log a session</a>';
 
     bindCopy();
+    view.querySelector("#rcard").addEventListener("click", (e) => shareRaceCard(e.currentTarget));
+    const piT = planInfo();
+    for (const b of view.querySelectorAll("[data-tick]")) b.addEventListener("click", () => {
+      const i = Number(b.dataset.tick);
+      b.disabled = true;
+      logFromPlan(planKey(piT.plan.id, piT.idx, i), piT.week.sessions[i], true);
+    });
     view.querySelector("#rf").addEventListener("click", async () => { await softRefresh(); toast("Up to date."); });
     for (const b of view.querySelectorAll("[data-cheer]")) b.addEventListener("click", async () => {
       b.disabled = true;
@@ -589,10 +768,87 @@
     });
   }
 
+  /* ---------- training plan page ---------- */
+  function renderPlan() {
+    if (!featuresOn()) {
+      view.innerHTML = "<h1>Training plan</h1>" + '<div class="card"><p class="muted">Training plans are switching on soon. Check back shortly.</p></div>';
+      return;
+    }
+    const pi = planInfo();
+    const me = S.user.id, pid = S.partnerId;
+    const disclaimer = '<p class="small">A general plan for healthy adults, not personal coaching or medical advice. Scale weights and distances to suit you, and stop if anything hurts.</p>';
+
+    if (!pi) {
+      const opt = (id) => {
+        const p = PLANS[id], st = suggestedStart(id);
+        const startIdx = Math.floor((mondayOf(new Date()) - parseDay(st)) / (7 * 86400000)) + 1;
+        const when = startIdx > 1 ? "You'd join at week " + Math.min(startIdx, p.weeks.length) + " to finish on race week."
+          : startIdx === 1 ? "Starts this week" + (S.pair.race_date ? ", finishing on race week." : ".")
+          : "Starts " + fmtDay(st) + (S.pair.race_date ? ", finishing on race week." : ".");
+        return '<div class="card"><h2>' + esc(p.name) + '</h2><p class="muted">' + esc(p.blurb) + '</p><p class="small">' + esc(when) + "</p>" +
+          '<button class="btn" type="button" data-plan="' + id + '" data-start="' + st + '">Start the ' + esc(p.name.replace("-week plan", "-week")) + " plan</button></div>";
+      };
+      view.innerHTML = "<h1>Pick a training plan</h1><p class=\"muted\">Four sessions a week for both of you, one of them together. " + esc(partnerName()) + " sees the same plan.</p>" +
+        (S.pair.race_date ? "" : '<p class="small">Tip: add your race date under You so the plan ends on race week.</p>') +
+        opt("12wk") + opt("8wk") + disclaimer;
+      for (const b of view.querySelectorAll("[data-plan]")) b.addEventListener("click", async () => {
+        b.disabled = true;
+        const upd = { plan: b.dataset.plan, plan_start: b.dataset.start };
+        const { error } = await sb.from("pairs").update(upd).eq("id", S.pair.id);
+        if (error) { b.disabled = false; return toast(friendly(error)); }
+        Object.assign(S.pair, upd);
+        toast("Plan started for both of you.");
+        renderPlan();
+      });
+      return;
+    }
+
+    const weeks = pi.plan.weeks.map((w, wi) => {
+      const n = wi + 1;
+      const cur = n === pi.idx, past = n < pi.idx, future = n > pi.idx;
+      const wkStart = addDays(mondayOf(pi.start), 7 * wi);
+      const items = w.sessions.map((it, i) => {
+        const key = planKey(pi.plan.id, n, i);
+        const y = doneBy(me, key), p = doneBy(pid, key);
+        const actions = y ? '<span class="chip y-chip">Done</span>'
+          : future ? ""
+          : '<div class="row" style="gap:6px"><button class="btn sm" type="button" data-q="' + n + ":" + i + '">Done</button><button class="btn sm ghost" type="button" data-d="' + n + ":" + i + '">Log details</button></div>';
+        return '<div class="pl col"><div class="between" style="gap:10px"><div class="pl-t"><b>' + esc(it.title) + "</b>" + (it.together ? ' <span class="chip">Together</span>' : "") +
+          '<span class="small">' + esc(KINDS[it.kind]) + " · " + it.mins + " min</span></div>" +
+          '<span class="dots"><i class="' + (y ? "on y" : "") + '"></i><i class="' + (p ? "on b" : "") + '"></i></span></div>' +
+          '<p class="muted" style="margin:0">' + esc(it.detail) + "</p>" + actions + "</div>";
+      }).join("");
+      const doneCount = w.sessions.filter((_, i) => doneBy(me, planKey(pi.plan.id, n, i))).length;
+      return '<details class="card wk' + (cur ? " cur" : "") + '"' + (cur ? " open" : "") + "><summary><span><b>Week " + n + "</b> · " + esc(w.phase) + (cur ? ' <span class="chip y-chip">This week</span>' : "") +
+        '</span><span class="small">' + esc(fmtDay(iso(wkStart))) + (past || cur ? " · " + doneCount + "/4" : "") + "</span></summary>" +
+        '<p class="muted" style="margin:4px 0 0">' + esc(w.focus) + "</p>" + items + "</details>";
+    }).join("");
+
+    const status = pi.idx < 1 ? "Starts " + fmtDay(iso(pi.start)) : pi.week ? "Week " + pi.idx + " of " + pi.len : "Complete";
+    view.innerHTML =
+      '<div><h1>' + esc(pi.plan.name) + '</h1><p class="muted" style="margin-top:4px">' + esc(status) + ' · <span class="y">● ' + esc(myName()) + '</span> <span class="b">● ' + esc(partnerName()) + "</span></p></div>" +
+      weeks + disclaimer +
+      '<button class="btn ghost sm" type="button" id="chg" style="align-self:center">Change plan</button>';
+
+    const find = (v) => { const [n, i] = v.split(":").map(Number); return { key: planKey(pi.plan.id, n, i), item: pi.plan.weeks[n - 1].sessions[i] }; };
+    for (const b of view.querySelectorAll("[data-q]")) b.addEventListener("click", () => { b.disabled = true; const f = find(b.dataset.q); logFromPlan(f.key, f.item, true); });
+    for (const b of view.querySelectorAll("[data-d]")) b.addEventListener("click", () => { const f = find(b.dataset.d); logFromPlan(f.key, f.item, false); });
+    const chg = view.querySelector("#chg");
+    chg.addEventListener("click", async () => {
+      if (chg.dataset.armed !== "1") { chg.dataset.armed = "1"; chg.textContent = "Tap again to stop this plan (for both of you)"; return; }
+      const { error } = await sb.from("pairs").update({ plan: null, plan_start: null }).eq("id", S.pair.id);
+      if (error) return toast(friendly(error));
+      S.pair.plan = null; S.pair.plan_start = null;
+      renderPlan();
+    });
+  }
+
   /* ---------- log a session ---------- */
   function renderLog() {
+    const pf = S.prefill; S.prefill = null;
     view.innerHTML =
       "<h1>Log a session</h1><p class=\"muted\">" + esc(partnerName()) + " will see it on their Today screen.</p>" +
+      (pf ? '<p class="chip y-chip" style="align-self:flex-start">From your plan: ' + esc(pf.title) + "</p>" : "") +
       '<form id="lf" class="card">' +
       '<div class="grid2"><div class="field"><label for="ld">Date</label><input id="ld" type="date" value="' + todayIso() + '" max="' + iso(addDays(new Date(), 1)) + '"></div>' +
       '<div class="field"><label for="lk">Type</label><select id="lk">' + Object.entries(KINDS).map(([k, v]) => '<option value="' + k + '">' + v + "</option>").join("") + "</select></div></div>" +
@@ -602,6 +858,11 @@
       '<div class="field"><label for="ln">Notes</label><textarea id="ln" maxlength="500" placeholder="How did it feel? Optional"></textarea></div>' +
       '<p class="err" id="le" hidden></p><button class="btn" type="submit">Save session</button></form>';
 
+    if (pf) {
+      view.querySelector("#lk").value = pf.kind;
+      view.querySelector("#lt").value = pf.title;
+      if (pf.mins) view.querySelector("#lm").value = pf.mins;
+    }
     view.querySelector("#lf").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = e.target.querySelector("button[type=submit]");
@@ -615,7 +876,7 @@
       if (!title && !mins) { errEl.textContent = "Add what you did or how long it took."; errEl.hidden = false; return; }
       btn.disabled = true; errEl.hidden = true;
       const row = {
-        pair_id: S.pair.id, user_id: S.user.id, day, kind, title, notes,
+        pair_id: S.pair.id, user_id: S.user.id, day, kind, title, notes, ...(pf ? { plan_key: pf.plan_key } : {}),
         minutes: Number.isFinite(mins) && mins > 0 ? Math.min(600, mins) : null,
         distance_km: Number.isFinite(dist) && dist >= 0 ? Math.min(200, Math.round(dist * 100) / 100) : null
       };
@@ -632,7 +893,13 @@
   const myPct = (id) => { const c = S.splits[id] == null ? 50 : S.splits[id]; return isCreator() ? c : 100 - c; };
   const chev = (dir) => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + (dir === "l" ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7") + '"/></svg>';
 
+  function renderRace() {
+    view.innerHTML = '<section id="race-splits" class="stack"></section><section id="race-pacer" class="stack"></section>';
+    renderSplits(); renderPacer();
+  }
+
   function renderSplits() {
+    const host = view.querySelector("#race-splits") || view;
     const w = WEIGHTS[S.pair.category] || WEIGHTS.mixed;
     const pn = partnerName();
     const rows = STATIONS.map((s) => {
@@ -648,12 +915,12 @@
     const note = S.pair.category === "women" ? "Doubles women: both use women's Open weights."
       : S.pair.category === "men" ? "Doubles men: both use men's Open weights."
       : "Mixed doubles: you both use men's Open weights. On wall balls, women throw to the lower target.";
-    view.innerHTML =
+    host.innerHTML =
       '<div class="between"><h1>Race splits</h1><button class="btn sm ghost" type="button" id="sh">Copy plan</button></div>' +
       '<p class="muted">' + esc(note) + " Use the arrows to move work between you. " + esc(pn) + " sees changes too.</p>" +
       '<div class="card" style="gap:2px">' + rows + "</div>";
 
-    for (const b of view.querySelectorAll("[data-st]")) b.addEventListener("click", async () => {
+    for (const b of host.querySelectorAll("[data-st]")) b.addEventListener("click", async () => {
       const id = b.dataset.st;
       const mine = Math.max(0, Math.min(100, myPct(id) + Number(b.dataset.d)));
       const creatorPct = isCreator() ? mine : 100 - mine;
@@ -663,7 +930,7 @@
       const { error } = await sb.from("splits").upsert({ pair_id: S.pair.id, station: id, creator_pct: creatorPct, updated_at: new Date().toISOString() });
       if (error) { S.splits[id] = prev; renderSplits(); toast(friendly(error)); }
     });
-    view.querySelector("#sh").addEventListener("click", async () => {
+    host.querySelector("#sh").addEventListener("click", async () => {
       const lines = STATIONS.map((s) => { const y = Math.round((s.tot * myPct(s.id)) / 100); return s.name + ": " + myName() + " " + y + " " + s.u + ", " + pn + " " + (s.tot - y) + " " + s.u; });
       const text = "Our race splits (Pairpace)\n" + lines.join("\n");
       try { await navigator.clipboard.writeText(text); toast("Plan copied."); } catch (e) { toast("Couldn't copy on this device."); }
@@ -672,6 +939,7 @@
 
   /* ---------- pacer ---------- */
   function renderPacer() {
+    const host = view.querySelector("#race-pacer") || view;
     const total = S.pair.target_seconds || 5280;
     const runs = total * 0.5, stations = total * 0.39, trans = total - runs - stations;
     const h = Math.floor(total / 3600), m = Math.round((total % 3600) / 60);
@@ -681,8 +949,8 @@
       const lead = p > 55 ? '<span class="y">You lead</span>' : p < 45 ? '<span class="b">' + esc(partnerName()) + " leads</span>" : '<span class="muted">Even</span>';
       return "<tr><td>" + (i + 1) + ". " + s.name + (w[s.id] ? '<span class="w">' + w[s.id] + "</span>" : "") + '</td><td style="font-size:13px">' + lead + '</td><td class="n">' + fmtTime((stations * s.t) / ST_SUM) + "</td></tr>";
     }).join("");
-    view.innerHTML =
-      "<h1>Race-day pacer</h1>" +
+    host.innerHTML =
+      '<h1 style="margin-top:12px">Race-day pacer</h1>' +
       '<div class="card"><span class="label">Pair target</span><div class="big">' + fmtTime(total) + "</div>" +
       '<form id="pf" style="flex-direction:row;gap:8px;align-items:center;flex-wrap:wrap"><div class="time"><input id="ph" type="number" inputmode="numeric" min="0" max="3" value="' + h + '" aria-label="Hours"><span>h</span><input id="pm" type="number" inputmode="numeric" min="0" max="59" value="' + m + '" aria-label="Minutes"><span>min</span></div>' +
       '<button class="btn sm dark" type="submit">Update</button></form>' +
@@ -690,10 +958,10 @@
       '<div class="card"><table><thead><tr><th>Station</th><th>Who leads</th><th class="n">Target</th></tr></thead><tbody>' + rows + "</tbody></table>" +
       '<p class="small">A rough guide from typical doubles pacing, not a coaching plan. You run together; station times include both of you. Who leads comes from your race splits.</p></div>';
 
-    view.querySelector("#pf").addEventListener("submit", async (e) => {
+    host.querySelector("#pf").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const hh = Math.max(0, Math.min(3, parseInt(view.querySelector("#ph").value, 10) || 0));
-      const mm = Math.max(0, Math.min(59, parseInt(view.querySelector("#pm").value, 10) || 0));
+      const hh = Math.max(0, Math.min(3, parseInt(host.querySelector("#ph").value, 10) || 0));
+      const mm = Math.max(0, Math.min(59, parseInt(host.querySelector("#pm").value, 10) || 0));
       const secs = Math.max(2400, Math.min(14400, hh * 3600 + mm * 60));
       const { error } = await sb.from("pairs").update({ target_seconds: secs }).eq("id", S.pair.id);
       if (error) return toast(friendly(error));
@@ -701,6 +969,51 @@
       toast("Target updated for both of you.");
       renderPacer();
     });
+  }
+
+  /* ---------- server functions ---------- */
+  async function callFn(name, body, method) {
+    const { data: { session } } = await sb.auth.getSession();
+    const r = await fetch(cfg.supabaseUrl + "/functions/v1/" + name, {
+      method: method || "POST",
+      headers: { Authorization: "Bearer " + (session ? session.access_token : cfg.supabaseAnonKey), apikey: cfg.supabaseAnonKey, "Content-Type": "application/json" },
+      body: method === "GET" ? undefined : JSON.stringify(body || {})
+    });
+    let j = {};
+    try { j = await r.json(); } catch (e) { /* not json */ }
+    if (!r.ok) { const err = new Error(j.error || "Something went wrong (" + r.status + ")"); err.status = r.status; throw err; }
+    return j;
+  }
+
+  /* ---------- push notifications ---------- */
+  const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const b64ToBytes = (b64) => { const p = "=".repeat((4 - (b64.length % 4)) % 4); const raw = atob((b64 + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
+  const bytesToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  async function swReg() { return navigator.serviceWorker.register("sw.js"); }
+  async function pushState() {
+    if (!pushSupported()) return "unsupported";
+    if (Notification.permission === "denied") return "denied";
+    try { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && (await reg.pushManager.getSubscription()); return sub ? "on" : "off"; }
+    catch (e) { return "off"; }
+  }
+  async function enablePush() {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") throw new Error("Notifications are blocked. Allow them in your phone's settings for this app.");
+    const { publicKey } = await callFn("notify", null, "GET");
+    const reg = await swReg();
+    await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+    const { error } = await sb.from("push_subscriptions").upsert({
+      endpoint: sub.endpoint, user_id: S.user.id, p256dh: bytesToB64(sub.getKey("p256dh")), auth: bytesToB64(sub.getKey("auth"))
+    });
+    if (error) throw error;
+  }
+  async function disablePush() {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && (await reg.pushManager.getSubscription());
+    if (sub) { await sb.from("push_subscriptions").delete().eq("endpoint", sub.endpoint); await sub.unsubscribe(); }
   }
 
   /* ---------- settings ---------- */
@@ -712,8 +1025,9 @@
       "<h1>Keep training as two.</h1>" +
       '<p class="muted">One plan covers you <b>and</b> your partner. Either of you can pay.</p>' +
       '<div class="price"><b>' + PRICE + '</b><span>/month per pair</span></div>' +
-      '<ul class="ticks"><li>Log every session, both of you</li><li>Live partner feed and high-fives</li><li>Station splits and race pacer</li><li>Cancel any time</li></ul>' +
+      '<ul class="ticks"><li>Week-by-week training plan for you both</li><li>Live partner feed, high-fives and streaks</li><li>Station splits and race pacer</li><li>Cancel any time</li></ul>' +
       '<a class="btn" href="' + esc(checkoutUrl()) + '">Go Pro · ' + PRICE + '/month</a>' +
+      (cfg.paymentLinkAnnual ? '<a class="btn dark" href="' + esc(checkoutUrl(true)) + '">£39/year · save 35%</a>' : "") +
       '<button class="btn ghost" type="button" id="chk">I\'ve paid, refresh</button>' +
       '<p class="small">Your training history is safe and comes straight back when you go Pro. Secure payment by Stripe.</p></div>' +
       '<a class="btn ghost sm" style="align-self:center" href="#settings">Account settings</a>';
@@ -735,16 +1049,22 @@
     if (!payOn() || !("trial_ends_at" in S.pair)) return "";
     let body;
     if (isPaid()) {
-      body = '<p><b>Pairpace Pro</b> · ' + PRICE + '/month, covers both of you.</p><p class="small">Paid through ' + new Date(S.pair.paid_until).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) + ".</p>" +
-        (cfg.portalLink ? '<a class="btn sm dark" style="align-self:flex-start" href="' + esc(cfg.portalLink) + '" target="_blank" rel="noopener">Manage or cancel</a>' : "");
+      body = '<p><b>Pairpace Pro</b>, covers both of you.</p><p class="small">' + (featuresOn() && S.pair.paid_by && S.pair.paid_by !== S.user.id ? esc(partnerName()) + " pays. " : "") + 'Paid through ' + new Date(S.pair.paid_until).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) + ".</p>" +
+        (cfg.portalLink && (!featuresOn() || !S.pair.paid_by || S.pair.paid_by === S.user.id)
+          ? '<a class="btn sm dark" style="align-self:flex-start" href="' + esc(cfg.portalLink) + '" target="_blank" rel="noopener">Manage or cancel</a>'
+          : '<p class="small">' + esc(partnerName()) + " manages the subscription.</p>");
     } else {
       body = '<p>' + (isActive() ? "<b>Free trial</b> · " + trialDaysLeft() + " day" + (trialDaysLeft() === 1 ? "" : "s") + " left" : "<b>Trial ended</b>") + '</p><p class="small">Pro is ' + PRICE + '/month per pair. One payment covers you and your partner.</p>' +
-        '<a class="btn sm" style="align-self:flex-start" href="' + esc(checkoutUrl()) + '">Go Pro</a>';
+        '<div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn sm" href="' + esc(checkoutUrl()) + '">Go Pro · ' + PRICE + '/month</a>' +
+        (cfg.paymentLinkAnnual ? '<a class="btn sm dark" href="' + esc(checkoutUrl(true)) + '">£39/year</a>' : "") + "</div>";
     }
     return '<div class="card"><span class="label">Plan</span>' + body + "</div>";
   }
 
   function renderSettings() {
+    const fOn = featuresOn();
+    const goal = (S.pair.weekly_goal) || 3;
+    const refUrl = fOn && S.pair.ref_code ? location.origin + "/?ref=" + S.pair.ref_code : "";
     view.innerHTML =
       "<h1>You and your pair</h1>" + planCard() +
       '<form id="nf" class="card"><div class="field"><label for="dn">Your name</label><input id="dn" maxlength="40" value="' + esc(myName() === "You" ? "" : myName()) + '"></div><button class="btn sm dark" type="submit" style="align-self:flex-start">Save name</button></form>' +
@@ -752,16 +1072,27 @@
       '<div class="field"><label for="srn">Race</label><input id="srn" maxlength="80" value="' + esc(S.pair.race_name) + '"></div>' +
       '<div class="grid2"><div class="field"><label for="srd">Date</label><input id="srd" type="date" value="' + esc(S.pair.race_date || "") + '"></div>' +
       '<div class="field"><label for="src">Category</label><select id="src">' + Object.entries(CATS).map(([k, v]) => '<option value="' + k + '"' + (k === S.pair.category ? " selected" : "") + ">" + v + "</option>").join("") + "</select></div></div>" +
+      (fOn ? '<div class="field"><label for="sg">Weekly goal (sessions each)</label><select id="sg">' + [1, 2, 3, 4, 5, 6, 7].map((n) => '<option value="' + n + '"' + (n === goal ? " selected" : "") + ">" + n + " a week</option>").join("") + "</select></div>" : "") +
       '<button class="btn sm dark" type="submit" style="align-self:flex-start">Save race</button></form>' +
       '<div class="card"><span class="label">Partner</span>' +
       (S.partnerId
         ? '<div class="row"><div class="av" style="background:#5AB8FF">' + esc(initial(partnerName())) + "</div><span>" + esc(partnerName()) + "</span></div>"
         : '<p class="muted">Not joined yet.</p>') +
-      '<div class="between"><span>Pair code <b>' + esc(S.pair.code) + '</b></span><button class="btn sm dark" type="button" data-copy>Copy invite</button></div></div>' +
-      '<div class="card"><span class="label">Install</span><p class="muted">On iPhone, tap Share then “Add to Home Screen”. On Android, open the browser menu and tap “Install app”.</p></div>' +
+      '<div class="between"><span>Pair code <b>' + esc(S.pair.code) + '</b></span><button class="btn sm dark" type="button" data-copy>Send invite</button></div></div>' +
+      (fOn ? '<div class="card" id="notif"><span class="label">Notifications</span>' +
+        '<div class="between"><span>Alerts when ' + esc(partnerName()) + ' trains<br><span class="small" id="pushNote">On this device</span></span><button class="btn sm dark" type="button" id="pushBtn" disabled>…</button></div>' +
+        '<div class="between"><span>Weekly summary email<br><span class="small">Every Monday</span></span><button class="btn sm dark" type="button" id="wkBtn">' + (S.profile.notify_weekly === false ? "Turn on" : "Turn off") + "</button></div></div>" : "") +
+      (refUrl ? '<div class="card"><span class="label">Give a month, get a month</span><p class="muted">Know another pair training for a race? Send them your link. When they go Pro, you get a month free.</p>' +
+        '<div class="between"><span class="small">' + esc(refUrl.replace(/^https?:\/\//, "")) + '</span><button class="btn sm" type="button" id="refBtn">Share</button></div></div>' : "") +
+      '<div class="card"><span class="label">Install</span><p class="muted">On iPhone, tap Share then “Add to Home Screen”. On Android, open the browser menu and tap “Install app”. It keeps you signed in and lets you get alerts.</p></div>' +
       '<button class="btn ghost" type="button" id="so">Sign out</button>' +
       '<button class="btn danger" type="button" id="lv">Leave this pair</button>' +
-      '<p class="small" style="text-align:center">Pairpace is an independent app, not affiliated with any race organiser. Training info is general guidance, not medical advice.<br><a href="../privacy.html">Privacy</a> · <a href="../terms.html">Terms</a> · <a href="mailto:hello@pairpace.uk?subject=Delete%20my%20account">Delete my account</a></p>';
+      '<details class="card"><summary>Delete my account</summary><p class="muted">This deletes your account, your sessions and your high-fives for good. ' +
+      (S.partnerId ? esc(partnerName()) + " keeps the pair and their own training. " : "") +
+      "If you pay for Pro, it's cancelled at the end of the period you've paid for.</p>" +
+      '<div class="field"><label for="delc">Type DELETE to confirm</label><input id="delc" autocomplete="off" autocapitalize="characters"></div>' +
+      '<button class="btn danger" type="button" id="delBtn">Delete my account</button></details>' +
+      '<p class="small" style="text-align:center">Pairpace is an independent app, not affiliated with any race organiser. Training info is general guidance, not medical advice.<br><a href="../privacy.html">Privacy</a> · <a href="../terms.html">Terms</a> · <a href="mailto:hello@pairpace.uk">hello@pairpace.uk</a></p>';
 
     bindCopy();
     view.querySelector("#nf").addEventListener("submit", async (e) => {
@@ -775,23 +1106,104 @@
     view.querySelector("#rf2").addEventListener("submit", async (e) => {
       e.preventDefault();
       const upd = { race_name: view.querySelector("#srn").value.trim().slice(0, 80), race_date: view.querySelector("#srd").value || null, category: view.querySelector("#src").value };
+      if (fOn) upd.weekly_goal = Number(view.querySelector("#sg").value) || 3;
       const { error } = await sb.from("pairs").update(upd).eq("id", S.pair.id);
       if (error) return toast(friendly(error));
       Object.assign(S.pair, upd);
-      toast("Race saved for both of you.");
+      toast("Saved for both of you.");
     });
     view.querySelector("#so").addEventListener("click", () => sb.auth.signOut());
+
+    // notifications
+    if (fOn) {
+      const pb = view.querySelector("#pushBtn"), note = view.querySelector("#pushNote");
+      const show = async () => {
+        const st = await pushState();
+        if (st === "unsupported") {
+          pb.hidden = true;
+          note.textContent = isIOS() && !isStandalone() ? "Add Pairpace to your Home Screen first, then turn this on there." : "Not supported in this browser.";
+          return;
+        }
+        if (isIOS() && !isStandalone()) { pb.hidden = true; note.textContent = "Add Pairpace to your Home Screen first, then turn this on there."; return; }
+        pb.hidden = false; pb.disabled = false;
+        pb.textContent = st === "on" ? "Turn off" : "Turn on";
+        note.textContent = st === "denied" ? "Blocked. Allow notifications for Pairpace in your settings." : st === "on" ? "On for this device" : "Off on this device";
+        pb.dataset.st = st;
+      };
+      show();
+      pb.addEventListener("click", async () => {
+        pb.disabled = true;
+        try {
+          if (pb.dataset.st === "on") { await disablePush(); toast("Alerts off on this device."); }
+          else { await enablePush(); toast("Alerts on. You'll hear when " + partnerName() + " trains."); }
+        } catch (e) { toast(friendly(e)); }
+        show();
+      });
+      const wk = view.querySelector("#wkBtn");
+      wk.addEventListener("click", async () => {
+        const next = S.profile.notify_weekly === false;
+        const { error } = await sb.from("profiles").update({ notify_weekly: next }).eq("id", S.user.id);
+        if (error) return toast(friendly(error));
+        S.profile.notify_weekly = next;
+        wk.textContent = next ? "Turn off" : "Turn on";
+        toast(next ? "Weekly email on." : "Weekly email off.");
+      });
+    }
+
+    // referral share
+    const rb = view.querySelector("#refBtn");
+    if (rb) rb.addEventListener("click", async () => {
+      const text = "We're training for our race with Pairpace. Free week for you and your partner:";
+      if (navigator.share) { try { await navigator.share({ title: "Pairpace", text, url: refUrl }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+      try { await navigator.clipboard.writeText(text + " " + refUrl); toast("Link copied."); } catch (e) { toast(refUrl); }
+    });
+
+    // leave pair (server handles billing; falls back to a direct leave if the server part isn't set up)
     const lv = view.querySelector("#lv");
     lv.addEventListener("click", async () => {
-      if (lv.dataset.armed !== "1") { lv.dataset.armed = "1"; lv.textContent = "Tap again to leave the pair"; return; }
+      if (lv.dataset.armed !== "1") {
+        lv.dataset.armed = "1";
+        lv.textContent = isPaid() && (!fOn || S.pair.paid_by === S.user.id) ? "Tap again: this also cancels your Pro plan at the end of the period" : "Tap again to leave the pair";
+        return;
+      }
       lv.disabled = true;
-      const { error } = await sb.from("pair_members").delete().eq("pair_id", S.pair.id).eq("user_id", S.user.id);
-      if (error) { toast(friendly(error)); lv.disabled = false; return; }
+      try { await callFn("account", { action: "leave" }); }
+      catch (e) {
+        if (e.status !== 404) { toast(friendly(e)); lv.disabled = false; return; }
+        const { error } = await sb.from("pair_members").delete().eq("pair_id", S.pair.id).eq("user_id", S.user.id);
+        if (error) { toast(friendly(error)); lv.disabled = false; return; }
+      }
       await loadAll(); location.hash = ""; render();
+    });
+
+    // delete account
+    const db = view.querySelector("#delBtn");
+    db.addEventListener("click", async () => {
+      if (view.querySelector("#delc").value.trim().toUpperCase() !== "DELETE") return toast("Type DELETE to confirm.");
+      db.disabled = true;
+      try {
+        await callFn("account", { action: "delete" });
+        await sb.auth.signOut();
+        toast("Your account has been deleted.");
+      } catch (e) {
+        db.disabled = false;
+        if (e.status === 404) { location.href = "mailto:hello@pairpace.uk?subject=Delete%20my%20account"; return; }
+        toast(friendly(e));
+      }
     });
   }
 
   /* ---------- start ---------- */
+  if (pushSupported()) navigator.serviceWorker.register("sw.js").catch(() => {});
+  (function extras() {
+    // Error alerts (Sentry loader script URL) and cookie-free stats (Umami), only if set in config.js
+    if (cfg.sentryLoader && /^https:\/\/js\.sentry-cdn\.com\//.test(cfg.sentryLoader)) {
+      const sc = document.createElement("script"); sc.src = cfg.sentryLoader; sc.crossOrigin = "anonymous"; document.head.appendChild(sc);
+    }
+    if (cfg.umamiWebsiteId) {
+      const u = document.createElement("script"); u.defer = true; u.src = "https://cloud.umami.is/script.js"; u.dataset.websiteId = cfg.umamiWebsiteId; document.head.appendChild(u);
+    }
+  })();
   const returnedFromCheckout = location.hash === "#paid";
   sb.auth.onAuthStateChange((event) => {
     if (event === "PASSWORD_RECOVERY") { S.recovery = true; S.loaded = true; render(); return; }

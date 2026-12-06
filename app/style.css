@@ -153,3 +153,25 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 
 /* Sign-in code */
 input.code { font: 700 28px "Space Grotesk", sans-serif; letter-spacing: .3em; text-align: center; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+
+/* Training plan */
+.card.link { text-decoration: none; color: var(--ink); gap: 6px; }
+.card.link b { font: 700 18px "Space Grotesk", sans-serif; }
+.pl { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--ln); }
+.pl.col { flex-direction: column; align-items: stretch; gap: 8px; }
+.pl-t { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.pl-t b { font-size: 15px; }
+.chip { border: 1px solid var(--ln2); color: var(--mut); }
+.chip.y-chip { color: var(--y); border-color: rgba(228,255,60,.5); }
+.dots { display: flex; gap: 4px; flex: none; }
+.dots i { width: 12px; height: 12px; border-radius: 6px; border: 1.5px solid var(--ln2); }
+.dots i.on.y { background: var(--y); border-color: var(--y); }
+.dots i.on.b { background: var(--b); border-color: var(--b); }
+details.card summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; font-weight: 600; }
+details.card summary::-webkit-details-marker { display: none; }
+details.card summary::after { content: "▾"; color: var(--dim); }
+details.card[open] summary::after { content: "▴"; }
+details.wk.cur { border-color: rgba(228,255,60,.45); }
+.streak { margin: 4px 0 0; font-size: 14px; }
+.card.invited { border-color: rgba(90,184,255,.6); }
