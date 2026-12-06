@@ -60,3 +60,11 @@ GitHub: **Settings → Pages → Custom domain**. Then add the DNS records GitHu
 5. Stripe Webhooks: add endpoint `https://<project>.supabase.co/functions/v1/stripe-webhook` for `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`.
 6. Supabase Edge Function secrets: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`.
 7. Put the Payment Link and portal link in `app/config.js` (`paymentLink`, `portalLink`). Empty `paymentLink` = paywall off.
+
+## Two-step sign-in (email code)
+
+Every sign-in asks for a 6-digit code emailed to the user. Enforced in the database (restrictive RLS on every table).
+
+1. Supabase Edge Functions: create `login-code` with `supabase/functions/login-code/index.ts`. Turn OFF "Verify JWT".
+2. Edge Function secrets: add `RESEND_API_KEY` (your `re_...` key).
+3. SQL Editor: run `supabase/two-step-signin.sql` (only after steps 1–2, or everyone gets locked out).

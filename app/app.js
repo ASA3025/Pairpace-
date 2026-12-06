@@ -75,7 +75,7 @@
 
   const S = {
     user: null, profile: null, pair: null, members: [], names: {}, partnerId: null,
-    sessions: [], cheers: [], splits: {}, recovery: false, loaded: false, channel: null
+    sessions: [], cheers: [], splits: {}, recovery: false, loaded: false, channel: null, needCode: false, codeSentFor: null
   };
 
   function logoSvg(w) {
@@ -109,7 +109,13 @@
     const { data: { user } } = await sb.auth.getUser();
     S.user = user || null;
     S.pair = null; S.members = []; S.partnerId = null; S.sessions = []; S.cheers = []; S.splits = {};
+    S.needCode = false;
     if (!S.user) { S.loaded = true; return; }
+
+    // Two-step sign-in: this session must have entered an emailed code.
+    // (If the database part isn't installed yet, the check errors and we skip it.)
+    const v = await sb.rpc("session_verified");
+    if (!v.error && v.data === false) { S.needCode = true; S.loaded = true; return; }
 
     let { data: prof } = await sb.from("profiles").select("*").eq("id", S.user.id).maybeSingle();
     if (!prof) {
@@ -184,6 +190,7 @@
     if (!S.loaded) { view.innerHTML = '<div class="loading">Loading…</div>'; tabs.hidden = true; return; }
     if (S.recovery) { tabs.hidden = true; return renderNewPassword(); }
     if (!S.user) { tabs.hidden = true; return renderAuth(); }
+    if (S.needCode) { tabs.hidden = true; return renderCode(); }
     if (!S.pair) { tabs.hidden = true; return renderOnboard(); }
     const r = route();
     if (!isActive() && r !== "settings") { tabs.hidden = true; return renderPaywall(); }
@@ -192,6 +199,118 @@
       if (a.dataset.tab === r) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     }
     ({ today: renderToday, log: renderLog, splits: renderSplits, pacer: renderPacer, settings: renderSettings })[r]();
+  }
+
+  /* ---------- password strength ---------- */
+  const COMMON = ["password", "12345678", "123456789", "1234567890", "qwerty", "qwertyuiop", "iloveyou", "letmein", "football", "welcome", "abc12345", "password1", "admin", "11111111", "hyrox", "pairpace", "monkey", "dragon", "sunshine"];
+  function pwScore(pw) {
+    if (!pw) return 0;
+    const low = pw.toLowerCase();
+    if (pw.length < 8 || COMMON.some((c) => low.includes(c)) || /^(.)\1+$/.test(pw)) return 1;
+    let kinds = 0;
+    if (/[a-z]/.test(pw)) kinds++;
+    if (/[A-Z]/.test(pw)) kinds++;
+    if (/[0-9]/.test(pw)) kinds++;
+    if (/[^A-Za-z0-9]/.test(pw)) kinds++;
+    let sc = 1;
+    if (kinds >= 2) sc++;
+    if (kinds >= 3 && pw.length >= 10) sc++;
+    if (kinds >= 3 && pw.length >= 12) sc++;
+    if (pw.length >= 16 && kinds >= 2) sc = Math.max(sc, 4);
+    return Math.min(sc, 4);
+  }
+  const PW_LABELS = ["", "Weak", "Fair", "Good", "Strong"];
+  const PW_TIPS = ["At least 8 characters.", "Too easy to guess. Make it longer and mix in capitals, numbers or symbols.", "Okay. Add a number or symbol, or make it longer.", "A few more characters would make it strong.", "Nice one."];
+  function meterHtml() {
+    return '<div class="pwm" id="pwm" data-s="0" aria-live="polite"><div class="bars"><i></i><i></i><i></i><i></i></div><span class="small" id="pwt">' + PW_TIPS[0] + "</span></div>";
+  }
+  function wireMeter(input) {
+    const m = view.querySelector("#pwm"), t = view.querySelector("#pwt");
+    input.addEventListener("input", () => {
+      const sc = pwScore(input.value);
+      m.dataset.s = String(sc);
+      t.textContent = sc ? PW_LABELS[sc] + ". " + PW_TIPS[sc] : PW_TIPS[0];
+    });
+  }
+
+  /* ---------- two-step sign-in: emailed code ---------- */
+  async function requestCode() {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) throw new Error("Please sign in again.");
+    const r = await fetch(cfg.supabaseUrl + "/functions/v1/login-code", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + session.access_token, apikey: cfg.supabaseAnonKey, "Content-Type": "application/json" },
+      body: "{}"
+    });
+    let body = {};
+    try { body = await r.json(); } catch (e) { /* not json */ }
+    if (!r.ok) throw new Error(body.error || "Couldn't send your code. Try again in a minute.");
+    return body;
+  }
+
+  function renderCode() {
+    const email = S.user && S.user.email ? S.user.email : "your email";
+    view.innerHTML =
+      '<div class="logo">' + logoSvg(34) + "Pairpace</div>" +
+      "<h1>Check your email</h1>" +
+      '<p class="muted">To keep your account safe, enter the 6-digit code we sent to <b>' + esc(email) + "</b>.</p>" +
+      '<form id="cf" novalidate>' +
+      '<div class="field"><label for="cd">Sign-in code</label><input id="cd" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" required></div>' +
+      '<p class="err" id="ce" hidden></p>' +
+      '<button class="btn" type="submit">Continue</button></form>' +
+      '<button class="btn ghost" type="button" id="rs" disabled>Sending code…</button>' +
+      '<p class="small" style="text-align:center">Can\'t see it? Check spam. It comes from noreply@pairpace.uk.</p>' +
+      '<button class="btn ghost sm" style="align-self:center" type="button" id="so">Sign out</button>';
+
+    const errEl = view.querySelector("#ce"), rs = view.querySelector("#rs"), input = view.querySelector("#cd");
+    const showErr = (m) => { errEl.textContent = m; errEl.hidden = false; };
+    let timer = null;
+    const cooldown = (secs) => {
+      clearInterval(timer);
+      let n = Math.max(1, secs | 0);
+      rs.disabled = true; rs.textContent = "Send a new code (" + n + "s)";
+      timer = setInterval(() => {
+        n--;
+        if (n <= 0) { clearInterval(timer); rs.disabled = false; rs.textContent = "Send a new code"; }
+        else rs.textContent = "Send a new code (" + n + "s)";
+      }, 1000);
+    };
+    const send = async (manual) => {
+      rs.disabled = true; rs.textContent = "Sending code…"; errEl.hidden = true;
+      try {
+        const res = await requestCode();
+        if (res.verified) { await loadAll(); render(); return; }
+        if (manual) toast("New code sent.");
+        cooldown(res.wait || 30);
+      } catch (e) { showErr(friendly(e)); rs.disabled = false; rs.textContent = "Send a new code"; }
+    };
+    rs.addEventListener("click", () => send(true));
+    view.querySelector("#so").addEventListener("click", () => { clearInterval(timer); sb.auth.signOut(); });
+
+    view.querySelector("#cf").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector("button[type=submit]");
+      const code = input.value.replace(/\s/g, "");
+      errEl.hidden = true;
+      if (!/^\d{6}$/.test(code)) return showErr("Enter the 6 numbers from the email.");
+      btn.disabled = true;
+      const { data, error } = await sb.rpc("verify_login_code", { p_code: code });
+      if (error) { btn.disabled = false; return showErr(friendly(error)); }
+      if (!data) { btn.disabled = false; input.select(); return showErr("That code isn't right. Check the latest email and try again."); }
+      clearInterval(timer);
+      toast("You're signed in.");
+      await loadAll(); render();
+    });
+    input.addEventListener("input", () => { if (/^\d{6}$/.test(input.value.replace(/\s/g, ""))) view.querySelector("#cf").requestSubmit(); });
+
+    // Send automatically once per session.
+    sb.auth.getSession().then(({ data: { session } }) => {
+      const key = session ? session.access_token.slice(-16) : "";
+      if (S.codeSentFor === key) { rs.disabled = false; rs.textContent = "Send a new code"; return; }
+      S.codeSentFor = key;
+      send(false);
+    });
+    input.focus();
   }
 
   /* ---------- sign in ---------- */
@@ -211,7 +330,7 @@
       '<form id="af" novalidate>' +
       (up ? '<div class="field"><label for="nm">Your first name</label><input id="nm" autocomplete="given-name" maxlength="40" required></div>' : "") +
       '<div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="email" inputmode="email" required></div>' +
-      (reset ? "" : '<div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="' + (up ? "new-password" : "current-password") + '" minlength="8" required>' + (up ? '<span class="small">At least 8 characters.</span>' : "") + "</div>") +
+      (reset ? "" : '<div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="' + (up ? "new-password" : "current-password") + '" minlength="8" required>' + (up ? meterHtml() : "") + "</div>") +
       '<p class="err" id="ae" hidden></p>' +
       '<button class="btn" type="submit">' + (reset ? "Send reset link" : up ? "Create account" : "Sign in") + "</button>" +
       "</form>" +
@@ -221,6 +340,7 @@
       '<p class="small" style="text-align:center">' + (up ? 'By creating an account you agree to the <a href="../terms.html">Terms</a> and <a href="../privacy.html">Privacy policy</a>. ' : "") + 'Independent app, not affiliated with any race organiser.</p>';
 
     for (const b of view.querySelectorAll("[data-mode]")) b.addEventListener("click", () => { authMode = b.dataset.mode; renderAuth(); });
+    if (up) wireMeter(view.querySelector("#pw"));
 
     view.querySelector("#af").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -243,6 +363,7 @@
           const name = view.querySelector("#nm").value.trim();
           if (!name) return fail("Please add your first name.");
           if (pw.length < 8) return fail("Your password needs at least 8 characters.");
+          if (pwScore(pw) < 2) return fail("That password is too easy to guess. Make it longer and mix in capitals, numbers or symbols.");
           const { data, error } = await sb.auth.signUp({ email, password: pw, options: { data: { display_name: name }, emailRedirectTo: back } });
           if (error) throw error;
           if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
@@ -292,13 +413,15 @@
   function renderNewPassword() {
     view.innerHTML =
       '<div class="logo">' + logoSvg(34) + "Pairpace</div><h1>Set a new password</h1>" +
-      '<form id="npf"><div class="field"><label for="np">New password</label><input id="np" type="password" autocomplete="new-password" minlength="8" required></div>' +
+      '<form id="npf"><div class="field"><label for="np">New password</label><input id="np" type="password" autocomplete="new-password" minlength="8" required>' + meterHtml() + '</div>' +
       '<p class="err" id="ne" hidden></p><button class="btn" type="submit">Save password</button></form>';
+    wireMeter(view.querySelector("#np"));
     view.querySelector("#npf").addEventListener("submit", async (e) => {
       e.preventDefault();
       const pw = view.querySelector("#np").value;
       const errEl = view.querySelector("#ne");
       if (pw.length < 8) { errEl.textContent = "At least 8 characters, please."; errEl.hidden = false; return; }
+      if (pwScore(pw) < 2) { errEl.textContent = "That password is too easy to guess. Make it longer and mix in capitals, numbers or symbols."; errEl.hidden = false; return; }
       const { error } = await sb.auth.updateUser({ password: pw });
       if (error) { errEl.textContent = friendly(error); errEl.hidden = false; return; }
       S.recovery = false;
