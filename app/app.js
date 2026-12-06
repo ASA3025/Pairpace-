@@ -195,7 +195,8 @@
   }
 
   /* ---------- sign in ---------- */
-  let authMode = "signin";
+  let authMode = location.hash === "#signup" ? "signup" : "signin";
+  if (location.hash === "#signup" || location.hash === "#signin") history.replaceState(null, "", location.pathname);
   function renderAuth() {
     const up = authMode === "signup";
     const reset = authMode === "reset";
